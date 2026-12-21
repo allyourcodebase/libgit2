@@ -19,6 +19,12 @@ pub fn build(b: *std.Build) !void {
         .root_module = mod,
     });
 
+    const experimental_sha256 = b.option(
+        bool,
+        "experimental-sha256",
+        "Enable experimental SHA-256 support",
+    ) orelse false;
+
     const features = b.addConfigHeader(
         .{ .style = .{ .cmake = libgit_src.path("src/util/git2_features.h.in") } },
         .{
@@ -26,6 +32,16 @@ pub fn build(b: *std.Build) !void {
             .GIT_USE_NSEC = 1,
         },
     );
+
+    const experimental_header = if (experimental_sha256) b.addConfigHeader(
+        .{
+            .style = .{ .cmake = libgit_src.path("src/libgit2/experimental.h.in") },
+            .include_path = "git2/experimental.h",
+        },
+        .{
+            .GIT_EXPERIMENTAL_SHA256 = 1,
+        },
+    ) else null;
 
     // @Cleanup: all these platform and TLS variants are starting to become unweildly. Compress these codepaths to avoid edgecases.
 
@@ -351,6 +367,10 @@ pub fn build(b: *std.Build) !void {
     }
 
     mod.addConfigHeader(features);
+    if (experimental_header) |hdr| {
+        mod.addConfigHeader(hdr);
+        mod.addCMacro("GIT_EXPERIMENTAL_SHA256", "1");
+    }
 
     mod.addIncludePath(libgit_src.path("src/libgit2"));
     mod.addIncludePath(libgit_src.path("src/util"));
@@ -367,7 +387,14 @@ pub fn build(b: *std.Build) !void {
         .flags = &flags,
     });
 
-    lib.installHeadersDirectory(libgit_src.path("include"), "", .{});
+    if (experimental_header) |hdr| {
+        lib.installHeadersDirectory(libgit_src.path("include"), "", .{
+            .exclude_extensions = &.{"git2/experimental.h"},
+        });
+        lib.installConfigHeader(hdr);
+    } else {
+        lib.installHeadersDirectory(libgit_src.path("include"), "", .{});
+    }
     b.installArtifact(lib);
 
     const translate_c = b.addTranslateC(.{
@@ -376,6 +403,9 @@ pub fn build(b: *std.Build) !void {
         .optimize = optimize,
     });
 
+    if (experimental_header) |hdr| {
+        translate_c.addConfigHeader(hdr);
+    }
     translate_c.addIncludePath(libgit_src.path("include"));
 
     const git2_module = translate_c.addModule("git2");
@@ -390,6 +420,7 @@ pub fn build(b: *std.Build) !void {
         });
 
         cli.addConfigHeader(features);
+        if (experimental_header) |hdr| cli.addConfigHeader(hdr);
         cli.addIncludePath(libgit_src.path("src/util"));
         cli.addIncludePath(libgit_src.path("src/cli"));
         maybeAddTlsIncludes(cli, tls_dep, tls_backend);
@@ -434,6 +465,7 @@ pub fn build(b: *std.Build) !void {
             .root_module = lg2,
         });
 
+        if (experimental_header) |hdr| lg2.addConfigHeader(hdr);
         lg2.addIncludePath(libgit_src.path("examples"));
         lg2.addCSourceFiles(.{
             .root = libgit_src.path("examples"),
@@ -484,6 +516,7 @@ pub fn build(b: *std.Build) !void {
         runner.addIncludePath(libgit_src.path("tests/libgit2"));
 
         runner.addConfigHeader(features);
+        if (experimental_header) |hdr| runner.addConfigHeader(hdr);
         runner.addIncludePath(libgit_src.path("src/util"));
         runner.addIncludePath(libgit_src.path("src/libgit2"));
 
